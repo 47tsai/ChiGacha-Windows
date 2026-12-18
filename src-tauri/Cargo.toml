@@ -1,6 +1,6 @@
 [package]
 name = "chigacha-windows"
-version = "0.1.1"
+version = "0.1.2"
 description = "ChiGacha Windows 版：開站看抽卡紀錄，抓 PC 遊戲本機連結自動匯入"
 edition = "2021"
 
