@@ -37,6 +37,8 @@ jobs:
 
       - name: 連結掃描 regex 測試
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
         run: python tests/test_scan_regex.py
       - name: Cargo.lock 鎖定檢查
         shell: pwsh
