@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ChiGacha</title>
+<style>
+  :root {
+    --canvas: #131519; --surface: #1B1E24; --raised: #23272F;
+    --accent: #6B9BFF; --brand: #4A88FC; --text: #F2F4F7;
+    --secondary: #B9C0CC; --muted: #8B94A1; --border: #2A2F38;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--text);
+    font-family: "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; padding: 48px 24px;
+  }
+  .diamond {
+    width: 72px; height: 72px; background: var(--brand);
+    transform: rotate(45deg); border-radius: 8px;
+    display: grid; place-items: center; margin: 24px 0 36px;
+  }
+  .diamond span {
+    transform: rotate(-45deg); font-size: 40px; font-weight: 800;
+    font-style: italic; color: #fff; line-height: 1;
+  }
+  h1 { margin: 0 0 8px; font-size: 28px; }
+  p { margin: 0 0 28px; color: var(--secondary); }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer;
+    border-radius: 10px; padding: 12px 22px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text);
+  }
+  button:hover { background: var(--raised); }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  button.primary:hover { background: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin-top: 24px; color: var(--muted); min-height: 1.4em; text-align: center; }
+  #results { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; width: min(520px, 100%); }
+  #results button { display: flex; justify-content: space-between; align-items: center; }
+  #results small { color: var(--muted); font-weight: 400; }
+</style>
+</head>
+<body>
+  <div class="diamond"><span>C</span></div>
+  <h1>ChiGacha</h1>
+  <p>看抽卡紀錄，或從 PC 遊戲本機快取抓連結直接匯入。</p>
+  <div class="row">
+    <button class="primary" id="openSite">開啟紀錄站</button>
+    <button id="scan">抓連結匯入</button>
+  </div>
+  <div id="status" role="status"></div>
+  <div id="results"></div>
+
+<script>
+  const SITE = 'https://gacha.chi.qzz.io';
+  const invoke = window.__TAURI__.core.invoke;
+  const statusEl = document.getElementById('status');
+  const resultsEl = document.getElementById('results');
+  const scanBtn = document.getElementById('scan');
+
+  document.getElementById('openSite').addEventListener('click', () => {
+    location.href = SITE + '/';
+  });
+
+  async function importLink(found) {
+    // 連結只經記憶體傳給 Rust 暫存，導向匯入頁後由 on_page_load 注入填表
+    await invoke('set_pending_import', { game: found.game, url: found.url });
+    location.href = SITE + '/' + found.game + '-import.html';
+  }
+
+  async function scan() {
+    scanBtn.disabled = true;
+    resultsEl.innerHTML = '';
+    statusEl.textContent = '掃描本機遊戲快取中…';
+    try {
+      const found = await invoke('scan_links');
+      if (!found.length) {
+        statusEl.textContent = '沒找到連結。先在遊戲裡打開抽卡紀錄頁，等它載入完再回來抓。';
+        return;
+      }
+      statusEl.textContent = '找到 ' + found.length + ' 款遊戲的連結，選一款匯入：';
+      for (const f of found) {
+        const btn = document.createElement('button');
+        const when = f.source_mtime
+          ? new Date(f.source_mtime * 1000).toLocaleString('zh-TW', { hour12: false })
+          : '';
+        btn.innerHTML = '<span></span><small></small>';
+        btn.firstChild.textContent = f.label;
+        btn.lastChild.textContent = when ? '快取更新 ' + when : '';
+        btn.addEventListener('click', () => importLink(f));
+        resultsEl.appendChild(btn);
+      }
+    } catch (e) {
+      statusEl.textContent = '掃描失敗：' + e;
+    } finally {
+      scanBtn.disabled = false;
+    }
+  }
+
+  scanBtn.addEventListener('click', scan);
+  if (new URLSearchParams(location.search).get('scan') === '1') scan();
+</script>
+</body>
+</html>
