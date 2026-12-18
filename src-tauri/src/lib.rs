@@ -6,10 +6,87 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
-use tauri::menu::{Menu, MenuItem};
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::menu::{Menu, MenuItem, Submenu};
+use tauri::{AppHandle, Manager, State, Theme, WebviewUrl, WebviewWindowBuilder};
 
 const SITE: &str = "https://gacha.chi.qzz.io";
+
+/// 主題模式（system/light/dark）：Rust 端是唯一來源，
+/// 存 app config 目錄的 theme-mode.txt，同步視窗標題列與網站 chi-theme-mode。
+struct ThemeState(Mutex<String>);
+
+fn normalize_mode(mode: &str) -> &'static str {
+    match mode {
+        "light" => "light",
+        "dark" => "dark",
+        _ => "system",
+    }
+}
+
+fn theme_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("theme-mode.txt"))
+}
+
+fn load_theme_mode(app: &AppHandle) -> String {
+    theme_file(app)
+        .and_then(|f| fs::read_to_string(f).ok())
+        .map(|s| normalize_mode(s.trim()).to_string())
+        .unwrap_or_else(|| "system".to_string())
+}
+
+/// 模式對應的視窗主題；system 交給作業系統。
+fn window_theme(mode: &str) -> Option<Theme> {
+    match mode {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    }
+}
+
+/// 把模式寫進網站 localStorage 並即時套用（不重載）。
+fn apply_theme_script(mode: &str) -> String {
+    format!(
+        r#"(function() {{
+  try {{ localStorage.setItem('chi-theme-mode', '{mode}'); }} catch (e) {{}}
+  var eff = '{mode}' === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : '{mode}';
+  document.documentElement.setAttribute('data-chi-theme', eff);
+}})();"#
+    )
+}
+
+/// 設定模式：持久化＋視窗主題＋目前頁面即時套用（網站頁與本機頁都吃這支注入，
+/// 本機頁另有自己的 data-theme 切換，見 index.html）。
+fn set_theme(app: &AppHandle, mode: &str) {
+    let mode = normalize_mode(mode);
+    if let Some(state) = app.try_state::<ThemeState>() {
+        *state.0.lock().unwrap() = mode.to_string();
+    }
+    if let Some(file) = theme_file(app) {
+        if let Some(dir) = file.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(&file, mode);
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_theme(window_theme(mode));
+        let _ = win.eval(&apply_theme_script(mode));
+    }
+}
+
+#[tauri::command]
+fn get_theme_mode(state: State<'_, ThemeState>) -> String {
+    state.0.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn set_theme_mode(app: AppHandle, mode: String) {
+    set_theme(&app, &mode);
+}
 
 /// 待匯入連結：只放記憶體，注入後清除，不寫 log、不落地。
 #[derive(Default)]
@@ -297,24 +374,52 @@ fn fill_script(url: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .manage(PendingImport::default())
-        .invoke_handler(tauri::generate_handler![scan_links, set_pending_import])
+        .invoke_handler(tauri::generate_handler![
+            scan_links,
+            set_pending_import,
+            get_theme_mode,
+            set_theme_mode
+        ])
         .setup(|app| {
-            // 原生選單：導航到網站後本機工具列不在，靠選單回首頁／抓連結
+            // 主題模式先載入，視窗建立時就套對的標題列顏色
+            let initial_mode = load_theme_mode(app.handle());
+            app.manage(ThemeState(Mutex::new(initial_mode.clone())));
+
+            // 原生選單：導航到網站後本機工具列不在，靠選單回首頁／抓連結／切主題
             let home = MenuItem::with_id(app, "home", "紀錄首頁", true, None::<&str>)?;
             let scan = MenuItem::with_id(app, "scan", "抓連結匯入", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&home, &scan])?;
+            let theme_system =
+                MenuItem::with_id(app, "theme_system", "跟隨系統", true, None::<&str>)?;
+            let theme_light =
+                MenuItem::with_id(app, "theme_light", "淺色", true, None::<&str>)?;
+            let theme_dark =
+                MenuItem::with_id(app, "theme_dark", "深色", true, None::<&str>)?;
+            let theme_menu = Submenu::with_items(
+                app,
+                "主題",
+                true,
+                &[&theme_system, &theme_light, &theme_dark],
+            )?;
+            let menu = Menu::with_items(app, &[&home, &scan, &theme_menu])?;
             app.set_menu(menu)?;
             app.on_menu_event(|app, event| {
-                if let Some(win) = app.get_webview_window("main") {
-                    match event.id().as_ref() {
-                        "home" => {
-                            let _ = win.eval(&format!("location.href = '{SITE}/';"));
+                match event.id().as_ref() {
+                    "theme_system" => set_theme(app, "system"),
+                    "theme_light" => set_theme(app, "light"),
+                    "theme_dark" => set_theme(app, "dark"),
+                    id => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            match id {
+                                "home" => {
+                                    let _ = win.eval(&format!("location.href = '{SITE}/';"));
+                                }
+                                "scan" => {
+                                    // 回本機頁並自動掃描（index.html 看 ?scan=1）
+                                    let _ = win.eval("location.href = 'index.html?scan=1';");
+                                }
+                                _ => {}
+                            }
                         }
-                        "scan" => {
-                            // 回本機頁並自動掃描（index.html 看 ?scan=1）
-                            let _ = win.eval("location.href = 'index.html?scan=1';");
-                        }
-                        _ => {}
                     }
                 }
             });
@@ -323,11 +428,21 @@ pub fn run() {
                 .title("ChiGacha")
                 .inner_size(1180.0, 820.0)
                 .min_inner_size(860.0, 600.0)
+                .theme(window_theme(&initial_mode))
                 .on_page_load(|win, payload| {
                     if payload.event() != tauri::webview::PageLoadEvent::Finished {
                         return;
                     }
                     let url = payload.url().to_string();
+                    // 網站頁載入完成：把 App 模式同步進網站 chi-theme-mode。
+                    // 遠端頁面無法回呼 Rust，所以網站內切換主題只在該頁有效，
+                    // 下次載入以 App 模式為準（切換請用選單或本機首頁）。
+                    if url.starts_with(SITE) {
+                        if let Some(state) = win.try_state::<ThemeState>() {
+                            let mode = state.0.lock().unwrap().clone();
+                            let _ = win.eval(&apply_theme_script(&mode));
+                        }
+                    }
                     if !url.contains("-import.html") {
                         return;
                     }

@@ -5,10 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>ChiGacha</title>
 <style>
-  :root {
+  /* chi-system tokens 淺／深兩套，與網站一致；data-theme 由 JS 依模式設定 */
+  :root, :root[data-theme="light"] {
+    --canvas: #F7F8FA; --surface: #FFFFFF; --raised: #FFFFFF;
+    --sunken: #EDF0F4; --accent: #2563EB; --on-accent: #FFFFFF;
+    --brand: #4A88FC; --text: #17191F;
+    --secondary: #4A5568; --muted: #5F6B7A;
+    --border: #E2E6EC; --border-strong: #C6CDD6;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
     --canvas: #131519; --surface: #1B1E24; --raised: #23272F;
-    --accent: #6B9BFF; --brand: #4A88FC; --text: #F2F4F7;
-    --secondary: #B9C0CC; --muted: #8B94A1; --border: #2A2F38;
+    --sunken: #0D0F12; --accent: #6B9BFF; --on-accent: #131519;
+    --brand: #4A88FC; --text: #F2F4F7;
+    --secondary: #B9C0CC; --muted: #8B94A1;
+    --border: #2A2F38; --border-strong: #3D434E;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   body {
@@ -35,13 +47,18 @@
     background: var(--surface); color: var(--text);
   }
   button:hover { background: var(--raised); }
-  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
-  button.primary:hover { background: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.primary:hover { filter: brightness(1.08); }
   button:disabled { opacity: .5; cursor: default; }
   #status { margin-top: 24px; color: var(--muted); min-height: 1.4em; text-align: center; }
   #results { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; width: min(520px, 100%); }
   #results button { display: flex; justify-content: space-between; align-items: center; }
   #results small { color: var(--muted); font-weight: 400; }
+  .theme-row { margin-top: 36px; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
+  .theme-row button { padding: 6px 14px; font-size: 14px; }
+  .theme-row button[aria-pressed="true"] {
+    background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+  }
 </style>
 </head>
 <body>
@@ -54,6 +71,12 @@
   </div>
   <div id="status" role="status"></div>
   <div id="results"></div>
+  <div class="theme-row" role="group" aria-label="主題模式">
+    <span>主題</span>
+    <button data-mode="system" aria-pressed="false">跟隨系統</button>
+    <button data-mode="light" aria-pressed="false">淺色</button>
+    <button data-mode="dark" aria-pressed="false">深色</button>
+  </div>
 
 <script>
   const SITE = 'https://gacha.chi.qzz.io';
@@ -61,6 +84,36 @@
   const statusEl = document.getElementById('status');
   const resultsEl = document.getElementById('results');
   const scanBtn = document.getElementById('scan');
+
+  // 主題模式：Rust 端是唯一來源（存檔＋視窗標題列＋同步網站 chi-theme-mode），
+  // 本機頁只負責顯示與切換；localStorage 留一份給下次開啟先套用、避免閃色。
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  let themeMode = localStorage.getItem('chi-theme-mode') || 'system';
+  function applyTheme() {
+    const eff = themeMode === 'system' ? (mq.matches ? 'dark' : 'light') : themeMode;
+    document.documentElement.dataset.theme = eff;
+    document.querySelectorAll('.theme-row button').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.mode === themeMode));
+    });
+  }
+  async function setThemeMode(mode) {
+    themeMode = mode;
+    localStorage.setItem('chi-theme-mode', mode);
+    applyTheme();
+    try { await invoke('set_theme_mode', { mode }); } catch (e) { /* 舊版後端無此指令時略過 */ }
+  }
+  document.querySelectorAll('.theme-row button').forEach((b) => {
+    b.addEventListener('click', () => setThemeMode(b.dataset.mode));
+  });
+  mq.addEventListener('change', applyTheme);
+  applyTheme();
+  invoke('get_theme_mode').then((mode) => {
+    if (mode && mode !== themeMode) {
+      themeMode = mode;
+      localStorage.setItem('chi-theme-mode', mode);
+      applyTheme();
+    }
+  }).catch(() => {});
 
   document.getElementById('openSite').addEventListener('click', () => {
     location.href = SITE + '/';
