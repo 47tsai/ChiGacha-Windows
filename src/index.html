@@ -80,7 +80,13 @@
 
 <script>
   const SITE = 'https://gacha.chi.qzz.io';
-  const invoke = window.__TAURI__.core.invoke;
+  // Tauri v2 預設不注入 window.__TAURI__（需 tauri.conf.json withGlobalTauri），
+  // 這裡再加 __TAURI_INTERNALS__ 備援＋防呆：IPC 不可用時也不能讓整支腳本死掉，
+  // 否則主題／開啟紀錄站等所有按鈕都會沒作用（v0.1.2 的 bug）。
+  const invoke = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)
+    || (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke
+        && window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__))
+    || (async () => { throw new Error('Tauri IPC 不可用'); });
   const statusEl = document.getElementById('status');
   const resultsEl = document.getElementById('results');
   const scanBtn = document.getElementById('scan');
@@ -106,6 +112,14 @@
     b.addEventListener('click', () => setThemeMode(b.dataset.mode));
   });
   mq.addEventListener('change', applyTheme);
+  // 原生選單切主題時 Rust 會派這個事件，本機頁跟著更新模式與按鈕狀態
+  window.addEventListener('chi-theme-mode-change', (e) => {
+    if (e.detail && e.detail !== themeMode) {
+      themeMode = e.detail;
+      localStorage.setItem('chi-theme-mode', themeMode);
+      applyTheme();
+    }
+  });
   applyTheme();
   invoke('get_theme_mode').then((mode) => {
     if (mode && mode !== themeMode) {
