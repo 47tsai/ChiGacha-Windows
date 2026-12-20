@@ -4,7 +4,8 @@
     "security": {
       "csp": null
     },
-    "windows": []
+    "windows": [],
+    "withGlobalTauri": true
   },
   "build": {
     "frontendDist": "../src"
@@ -28,5 +29,5 @@
   },
   "identifier": "io.qzz.chi.gacha.windows",
   "productName": "ChiGacha",
-  "version": "0.1.2"
+  "version": "0.1.3"
 }

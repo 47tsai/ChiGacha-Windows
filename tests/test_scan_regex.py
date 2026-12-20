@@ -6,6 +6,7 @@ Rust 端 pattern（lib.rs hoyo_urls / wuwa_urls / detect_game）逐字對應：
         再 filter 含 authkey=
   wuwa: https://aki-gm-resources(?:-oversea)?\\.aki-game\\.(?:net|com)/aki/gacha/index\\.html#/record[^\\s\\x00"'<>\\\\]*
 """
+import pathlib
 import re
 import struct
 
@@ -81,5 +82,21 @@ def main():
     print("PASS: hoyo 撈到", len(urls), "條（已濾掉無 authkey），遊戲判斷", sorted(games))
     print("PASS: 鳴潮連結、Data 目錄推導皆正確")
 
+
+def check_frontend_wiring():
+    """v0.1.2 所有按鈕沒作用：withGlobalTauri 未開、invoke 裸取讓 script 死掉。
+    CI 只跑這支，所以接線守門併在這裡（tests/test_frontend_wiring.py 同內容）。"""
+    import json
+    root = pathlib.Path(__file__).resolve().parent.parent
+    conf = json.loads((root / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+    assert conf["app"].get("withGlobalTauri") is True
+    html = (root / "src/index.html").read_text(encoding="utf-8")
+    assert "const invoke = window.__TAURI__.core.invoke;" not in html
+    assert "__TAURI_INTERNALS__" in html and "chi-theme-mode-change" in html
+    lib = (root / "src-tauri/src/lib.rs").read_text(encoding="utf-8")
+    assert "data-theme" in lib and "chi-theme-mode-change" in lib
+    print("PASS: 前端接線（withGlobalTauri／invoke 備援／選單主題注入）")
+
 if __name__ == "__main__":
     main()
+    check_frontend_wiring()

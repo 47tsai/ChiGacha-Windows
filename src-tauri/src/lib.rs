@@ -55,6 +55,13 @@ fn apply_theme_script(mode: &str) -> String {
     ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     : '{mode}';
   document.documentElement.setAttribute('data-chi-theme', eff);
+  document.documentElement.setAttribute('data-theme', eff);
+  document.querySelectorAll('.theme-row button').forEach(function(b) {{
+    b.setAttribute('aria-pressed', String(b.dataset.mode === '{mode}'));
+  }});
+  var btn = document.querySelector('#themeBtn');
+  if (btn) btn.textContent = {{ system: '跟隨系統', light: '淺色', dark: '深色' }}['{mode}'];
+  window.dispatchEvent(new CustomEvent('chi-theme-mode-change', {{ detail: '{mode}' }}));
 }})();"#
     )
 }
